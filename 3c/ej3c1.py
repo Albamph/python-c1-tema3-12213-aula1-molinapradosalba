@@ -12,11 +12,14 @@ Tareas:
 Esta versión utiliza Flask para crear la API REST.
 """
 
-from flask import Flask, jsonify, request, g
+import hmac
 from functools import wraps
+
+from flask import Flask, jsonify, request
 
 # Token secreto predefinido (en una aplicación real, estos tokens estarían almacenados de forma segura)
 API_TOKEN = "mi_token_secreto_1234"
+
 
 def auth_required(func):
     """
@@ -41,8 +44,24 @@ def auth_required(func):
         4. Si coincide, ejecutar la función original
         5. Si no coincide o hay algún error, devolver un error 401 Unauthorized
         """
-        # TODO: Implementa la lógica del decorador según las instrucciones
-        pass
+        # 1. Llegim la capçalera 'Authorization' (si no hi és, text buit)
+        auth_header = request.headers.get('Authorization', '')
+
+        # 2. Ha de tenir el format 'Bearer TOKEN': dues parts separades per un espai
+        partes = auth_header.split()
+        if len(partes) != 2 or partes[0] != 'Bearer':
+            return jsonify({"error": "Token inválido o ausente"}), 401
+
+        token = partes[1]
+
+        # 3. Comparem amb el token correcte. hmac.compare_digest triga sempre
+        #    el mateix temps, encara que el token s'equivoqui a la primera lletra
+        #    o a l'última (així un atacant no pot endevinar-lo per la velocitat)
+        if not hmac.compare_digest(token, API_TOKEN):
+            return jsonify({"error": "Token inválido o ausente"}), 401
+
+        # 4. Tot correcte: executem la funció original (l'endpoint)
+        return func(*args, **kwargs)
     return decorated_function
 
 
@@ -95,10 +114,14 @@ def create_app():
                 "error": "Token inválido o ausente"
             }
         """
-        # TODO: Implementa este endpoint para devolver el mensaje secreto
-        pass
+        # Si arribem aquí, el decorador ja ha comprovat el token
+        return jsonify({
+            "message": "¡Has accedido al secreto!",
+            "secret": "La respuesta a la vida, el universo y todo lo demás es 42"
+        }), 200
 
     return app
+
 
 if __name__ == '__main__':
     app = create_app()
