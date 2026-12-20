@@ -13,9 +13,11 @@ Esta versión utiliza Flask para crear la API REST y PyJWT para trabajar con tok
 """
 
 import datetime
+import hmac
+from functools import wraps
+
 import jwt
 from flask import Flask, jsonify, request
-from functools import wraps
 
 # Configuración JWT
 JWT_SECRET_KEY = "clave_secreta_jwt_para_firmar_tokens"  # En producción, usar una clave segura
@@ -25,6 +27,7 @@ JWT_EXPIRATION_DELTA = datetime.timedelta(hours=1)  # Tiempo de expiración del 
 USER_CREDENTIALS = {
     "usuario_demo": "password123"
 }
+
 
 def generate_jwt_token(username):
     """
@@ -42,7 +45,18 @@ def generate_jwt_token(username):
     # - 'iat' (issued at): Tiempo de emisión
     # - 'exp' (expiration): Tiempo de expiración
     # Usa JWT_SECRET_KEY para firmar el token
-    pass
+    ahora = datetime.datetime.now(datetime.timezone.utc)
+
+    # El payload és la informació que viatja dins del token
+    payload = {
+        'sub': username,                      # de qui és el token
+        'iat': ahora,                         # quan s'ha creat
+        'exp': ahora + JWT_EXPIRATION_DELTA   # quan caduca (d'aquí a 1 hora)
+    }
+
+    # jwt.encode crea el token i el signa amb la clau secreta (algorisme HS256)
+    return jwt.encode(payload, JWT_SECRET_KEY, algorithm='HS256')
+
 
 def jwt_required(func):
     """
@@ -66,8 +80,29 @@ def jwt_required(func):
         3. Decodificar y verificar el token usando jwt.decode()
         4. Si hay algún error (token expirado, inválido, etc.), devolver un error apropiado
         """
-        # TODO: Implementa la lógica del decorador según las instrucciones
-        pass
+        # 1. Llegim la capçalera 'Authorization'
+        auth_header = request.headers.get('Authorization', '')
+
+        # 2. Comprovem el format 'Bearer TOKEN'
+        partes = auth_header.split()
+        if len(partes) != 2 or partes[0] != 'Bearer':
+            return jsonify({"error": "Token inválido o ausente"}), 401
+
+        token = partes[1]
+
+        # 3. jwt.decode comprova la signatura i la data de caducitat.
+        #    Indiquem algorithms=['HS256'] perquè només accepti aquest algorisme
+        try:
+            jwt.decode(token, JWT_SECRET_KEY, algorithms=['HS256'])
+        except jwt.ExpiredSignatureError:
+            # 4a. El token era bo, però ha caducat
+            return jsonify({"error": "El token ha expirado"}), 401
+        except jwt.InvalidTokenError:
+            # 4b. El token està mal format, té una signatura falsa, etc.
+            return jsonify({"error": "Token inválido o ausente"}), 401
+
+        # Token correcte: executem l'endpoint
+        return func(*args, **kwargs)
     return decorated_function
 
 
@@ -125,8 +160,28 @@ def create_app():
                 "error": "Credenciales inválidas"
             }
         """
-        # TODO: Implementa este endpoint según las instrucciones
-        pass
+        data = request.get_json(silent=True) or {}
+        username = data.get('username', '')
+        password = data.get('password', '')
+
+        # Comprovem usuari i contrasenya
+        password_correcta = USER_CREDENTIALS.get(username)
+        if password_correcta is None or not hmac.compare_digest(str(password), password_correcta):
+            # El mateix missatge tant si falla l'usuari com la contrasenya:
+            # així no donem pistes a qui intenti endevinar-los
+            return jsonify({"error": "Credenciales inválidas"}), 401
+
+        # Credencials correctes: generem el token
+        token = generate_jwt_token(username)
+
+        # Llegim la data de caducitat del mateix token per retornar-la
+        payload = jwt.decode(token, JWT_SECRET_KEY, algorithms=['HS256'])
+        expires_at = datetime.datetime.fromtimestamp(payload['exp'], datetime.timezone.utc)
+
+        return jsonify({
+            "token": token,
+            "expires_at": expires_at.strftime('%Y-%m-%dT%H:%M:%SZ')
+        }), 200
 
     @app.route('/api/secret', methods=['GET'])
     @jwt_required
@@ -153,10 +208,14 @@ def create_app():
                 "error": "Token inválido o ausente"
             }
         """
-        # TODO: Implementa este endpoint según las instrucciones
-        pass
+        # Si arribem aquí, el decorador ja ha validat el token
+        return jsonify({
+            "message": "¡Has accedido al secreto con JWT!",
+            "secret": "La respuesta a la vida, el universo y todo lo demás es 42"
+        }), 200
 
     return app
+
 
 if __name__ == '__main__':
     app = create_app()
